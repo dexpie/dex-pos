@@ -1,65 +1,124 @@
-import Image from "next/image";
+'use client';
 
-export default function Home() {
+import { useState, useEffect } from 'react';
+import { ProductGrid } from '@/components/pos/ProductGrid';
+import { Cart } from '@/components/pos/Cart';
+import { db, Product, TransactionItem, Transaction, StoreProfile, getStoreProfile } from '@/lib/db';
+import { Receipt } from '@/components/pos/Receipt';
+
+export default function PosPage() {
+  const [cartItems, setCartItems] = useState<TransactionItem[]>([]);
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [lastTransaction, setLastTransaction] = useState<Transaction | null>(null);
+  const [storeProfile, setStoreProfile] = useState<StoreProfile | undefined>(undefined);
+
+  useEffect(() => {
+    getStoreProfile().then(setStoreProfile);
+  }, []);
+  const handleAddToCart = (product: Product) => {
+    setCartItems(prev => {
+      const existing = prev.find(item => item.productId === product.id);
+      if (existing) {
+        return prev.map(item =>
+          item.productId === product.id
+            ? { ...item, quantity: item.quantity + 1 }
+            : item
+        );
+      }
+      return [...prev, {
+        productId: product.id!,
+        name: product.name,
+        price: product.price,
+        quantity: 1
+      }];
+    });
+  };
+
+  // Update Quantity
+  const handleUpdateQuantity = (productId: number, delta: number) => {
+    setCartItems(prev => {
+      return prev.map(item => {
+        if (item.productId === productId) {
+          const newQty = item.quantity + delta;
+          return newQty > 0 ? { ...item, quantity: newQty } : item;
+        }
+        return item;
+      });
+    });
+  };
+
+  // Remove Item
+  const handleRemoveItem = (productId: number) => {
+    setCartItems(prev => prev.filter(item => item.productId !== productId));
+  };
+
+  // Checkout Logic
+  const handleCheckout = async () => {
+    setIsProcessing(true);
+    try {
+      const total = cartItems.reduce((sum, item) => sum + item.price * item.quantity, 0);
+
+      const transaction: Transaction = {
+        date: new Date(),
+        total,
+        items: cartItems,
+        paymentMethod: 'cash'
+      };
+
+      // Save Transaction
+      const id = await db.transactions.add(transaction);
+
+      // Update Stock
+      for (const item of cartItems) {
+        const product = await db.products.get(item.productId);
+        if (product) {
+          await db.products.update(item.productId, {
+            stock: product.stock - item.quantity
+          });
+        }
+      }
+
+      // Prepare for print
+      setLastTransaction({ ...transaction, id: Number(id) });
+      setCartItems([]);
+
+      // Trigger Print
+      setTimeout(() => {
+        window.print();
+      }, 500);
+
+    } catch (error) {
+      console.error('Checkout failed', error);
+      alert('Transaksi Gagal: ' + error);
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
   return (
-    <div className="flex min-h-screen items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex min-h-screen w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
+    <div className="flex h-[calc(100vh-3rem)] gap-4">
+      <div className="flex-1 min-w-0">
+        <div className="mb-4">
+          <h1 className="text-xl font-bold text-stone-800">Kasir</h1>
+          <p className="text-stone-500 text-sm">Pilih produk untuk ditambahkan ke keranjang</p>
+        </div>
+        <div className="h-[calc(100%-50px)]">
+          <ProductGrid onAddToCart={handleAddToCart} />
+        </div>
+      </div>
+
+      <div className="w-[360px] shrink-0">
+        <Cart
+          items={cartItems}
+          onUpdateQuantity={handleUpdateQuantity}
+          onRemoveItem={handleRemoveItem}
+          onCheckout={handleCheckout}
+          isProcessing={isProcessing}
         />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
+      </div>
+
+      {/* Hidden Receipt for Printing */}
+      {lastTransaction && <Receipt transaction={lastTransaction} storeProfile={storeProfile} />}
     </div>
   );
 }
